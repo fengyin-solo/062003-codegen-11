@@ -38,7 +38,10 @@
           :groups="state.groups"
           :trainees="state.trainees"
           :money="state.money"
+          :current-day="state.day"
+          :last-styling-day-map="state.lastStylingDay"
           @release="(id) => $emit('release-single', id)"
+          @restyle="openRestyle"
         />
         <RelationshipPanel
           :trainees="state.trainees"
@@ -58,7 +61,24 @@
       v-if="showDebut"
       :candidates="ratingResults"
       @close="showDebut = false"
-      @confirm="onDebut"
+      @confirm="onDebutSelected"
+    />
+
+    <StylingPlanModal
+      v-if="showStyling"
+      :mode="stylingMode"
+      :group="targetGroup"
+      :debut-member-ids="pendingDebutIds"
+      :debut-group-name="pendingDebutName"
+      :money="state.money"
+      :current-day="state.day"
+      :last-styling-day="targetGroup ? (state.lastStylingDay?.[targetGroup.id] || targetGroup.styling?.day || 0) : 0"
+      :relationships="state.relationships"
+      :trainees="state.trainees"
+      @close="closeStyling"
+      @skip="onSkipStylingDebut"
+      @confirm="onRestyleConfirm"
+      @debut-with-styling="onDebutWithStyling"
     />
 
     <EventModal
@@ -89,6 +109,7 @@ import GroupsPanel from './GroupsPanel.vue'
 import RelationshipPanel from './RelationshipPanel.vue'
 import RatingModal from './RatingModal.vue'
 import DebutModal from './DebutModal.vue'
+import StylingPlanModal from './StylingPlanModal.vue'
 import EventModal from './EventModal.vue'
 import GameOverModal from './GameOverModal.vue'
 
@@ -113,17 +134,78 @@ const emit = defineEmits([
   'debut',
   'resolve-poaching',
   'release-single',
+  'plan-styling',
 ])
 
 const showDebut = ref(false)
+const showStyling = ref(false)
+const stylingMode = ref('plan')
+const targetGroup = ref(null)
+const pendingDebutIds = ref([])
+const pendingDebutName = ref('')
 const toast = ref('')
 
-function onDebut(memberIds, groupName) {
-  emit('debut', memberIds, groupName, (result) => {
+function onDebutSelected(memberIds, groupName) {
+  pendingDebutIds.value = memberIds
+  pendingDebutName.value = groupName
+  showDebut.value = false
+  stylingMode.value = 'debut'
+  targetGroup.value = null
+  showStyling.value = true
+}
+
+function onDebutWithStyling(stylingOptions) {
+  emit('debut', pendingDebutIds.value, pendingDebutName.value, stylingOptions, (result) => {
     if (result?.success) {
-      showDebut.value = false
-      toast.value = '出道成功！'
+      showStyling.value = false
+      pendingDebutIds.value = []
+      pendingDebutName.value = ''
+      toast.value = '🎉 出道成功！造型企划已完成。'
+      setTimeout(() => { toast.value = '' }, 3000)
+    } else if (result?.message) {
+      toast.value = result.message
+      setTimeout(() => { toast.value = '' }, 3000)
+    }
+  })
+}
+
+function onSkipStylingDebut() {
+  emit('debut', pendingDebutIds.value, pendingDebutName.value, null, (result) => {
+    if (result?.success) {
+      showStyling.value = false
+      pendingDebutIds.value = []
+      pendingDebutName.value = ''
+      toast.value = '出道成功！（未配置造型企划）'
       setTimeout(() => { toast.value = '' }, 2500)
+    } else if (result?.message) {
+      toast.value = result.message
+      setTimeout(() => { toast.value = '' }, 3000)
+    }
+  })
+}
+
+function openRestyle(group) {
+  targetGroup.value = group
+  stylingMode.value = 'plan'
+  pendingDebutIds.value = []
+  pendingDebutName.value = ''
+  showStyling.value = true
+}
+
+function closeStyling() {
+  showStyling.value = false
+  targetGroup.value = null
+  pendingDebutIds.value = []
+  pendingDebutName.value = ''
+}
+
+function onRestyleConfirm(stylingOptions) {
+  emit('plan-styling', targetGroup.value.id, stylingOptions.conceptKey, stylingOptions.tierKey, false, (result) => {
+    if (result?.success) {
+      showStyling.value = false
+      targetGroup.value = null
+      toast.value = `👗 造型企划完成！视觉评分 ${result.visualScore} 分。`
+      setTimeout(() => { toast.value = '' }, 3000)
     } else if (result?.message) {
       toast.value = result.message
       setTimeout(() => { toast.value = '' }, 3000)

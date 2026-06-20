@@ -10,6 +10,10 @@ import {
   calcProfit,
   calcTraineeScore,
   getRelationship,
+  planStyling,
+  calcStylingBudget,
+  calcStylingVisualScore,
+  calcStageFeedback,
 } from '../utils/gameLogic'
 import { saveToSlot } from '../utils/storage'
 
@@ -76,14 +80,38 @@ export function useGame() {
     autoSave()
   }
 
-  function handleDebut(memberIds, groupName) {
+  function handleDebut(memberIds, groupName, stylingOptions = null) {
     if (!state.value) return null
-    const result = debutGroup(state.value, memberIds, groupName)
+    const result = debutGroup(state.value, memberIds, groupName, stylingOptions)
     if (result.success) {
       state.value = result.state
       autoSave()
     }
     return result
+  }
+
+  function handlePlanStyling(groupId, conceptKey, tierKey, isDebut = false) {
+    if (!state.value) return null
+    const result = planStyling(state.value, groupId, conceptKey, tierKey, isDebut)
+    if (result.success) {
+      state.value = result.state
+      autoSave()
+    }
+    return result
+  }
+
+  function previewStylingBudget(conceptKey, tierKey, isDebut = false) {
+    return calcStylingBudget(conceptKey, tierKey, isDebut)
+  }
+
+  function previewVisualScore(group, conceptKey, tierKey, members, relationships) {
+    const styling = { conceptKey, tierKey }
+    return calcStylingVisualScore({ ...group, relationships }, styling, members)
+  }
+
+  function getGroupStageFeedback(group, members) {
+    if (!state.value) return null
+    return calcStageFeedback(group, members, state.value.fans)
   }
 
   function handleReleaseSingle(groupId) {
@@ -128,6 +156,10 @@ export function useGame() {
     handlePoaching,
     handleDebut,
     handleReleaseSingle,
+    handlePlanStyling,
+    previewStylingBudget,
+    previewVisualScore,
+    getGroupStageFeedback,
     dismissRating,
     backToMenu,
     getRel,

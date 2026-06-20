@@ -27,6 +27,7 @@
     @debut="onDebut"
     @resolve-poaching="handlePoaching"
     @release-single="onReleaseSingle"
+    @plan-styling="onPlanStyling"
   />
 </template>
 
@@ -56,6 +57,7 @@ const {
   handlePoaching,
   handleDebut,
   handleReleaseSingle,
+  handlePlanStyling,
   dismissRating,
   backToMenu,
   getRatingResults,
@@ -86,8 +88,8 @@ function onDelete(i) {
   }
 }
 
-function onDebut(memberIds, groupName, callback) {
-  const result = handleDebut(memberIds, groupName)
+function onDebut(memberIds, groupName, stylingOptions, callback) {
+  const result = handleDebut(memberIds, groupName, stylingOptions)
   if (callback) callback(result)
 }
 
@@ -96,5 +98,10 @@ function onReleaseSingle(groupId) {
   if (result && !result.success) {
     alert(result.message)
   }
+}
+
+function onPlanStyling(groupId, conceptKey, tierKey, isDebut, callback) {
+  const result = handlePlanStyling(groupId, conceptKey, tierKey, isDebut)
+  if (callback) callback(result)
 }
 </script>

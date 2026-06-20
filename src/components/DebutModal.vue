@@ -4,6 +4,7 @@
       <h3>🎉 组队出道</h3>
       <p class="desc">
         选择 {{ minSize }}-{{ maxSize }} 名达标练习生组成出道组合
+        <span class="styling-hint">🎨 下一步将配置出道造型企划</span>
       </p>
 
       <div class="name-input">
@@ -90,6 +91,14 @@ function confirm() {
   color: var(--text-secondary);
   font-size: 0.9rem;
   margin-bottom: 1rem;
+}
+
+.styling-hint {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .name-input {
