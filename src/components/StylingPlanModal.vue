@@ -86,35 +86,60 @@
         </div>
       </div>
 
-      <div v-if="selectedConcept && selectedTier" class="section preview-section">
-        <div class="section-title">📊 造型预估</div>
+      <div v-if="currentPlan" class="section preview-section">
+        <div class="section-title">📊 造型结果（确认后完全一致，无跳变）</div>
         <div class="preview-grid">
           <div class="preview-item">
-            <div class="pv-label">预估预算</div>
-            <div class="pv-value money">¥{{ estimatedBudget.toLocaleString() }}</div>
+            <div class="pv-label">确定预算</div>
+            <div class="pv-value money">¥{{ currentPlan.styling.budget.toLocaleString() }}</div>
           </div>
           <div class="preview-item">
             <div class="pv-label">视觉评分</div>
-            <div class="pv-value" :class="scoreClass(estimatedVisualScore)">
-              {{ estimatedVisualScore }} 分
+            <div class="pv-value" :class="scoreClass(currentPlan.styling.visualScore)">
+              {{ currentPlan.styling.visualScore }} 分
             </div>
           </div>
           <div class="preview-item">
             <div class="pv-label">媒体评价</div>
-            <div class="pv-value" :class="scoreClass(estimatedCriticScore)">
-              {{ estimatedCriticScore }} 分
+            <div class="pv-value" :class="scoreClass(currentPlan.stageFeedback.criticScore)">
+              {{ currentPlan.stageFeedback.criticScore }} 分
             </div>
           </div>
           <div class="preview-item">
-            <div class="pv-label">话题概率</div>
-            <div class="pv-value">{{ Math.round(estimatedViralChance * 100) }}%</div>
+            <div class="pv-label">话题引爆</div>
+            <div class="pv-value" :class="currentPlan.stageFeedback.viral ? 'excellent' : 'mid'">
+              {{ currentPlan.stageFeedback.viral ? '🔥 是' : '否' }}
+            </div>
           </div>
         </div>
-        <div v-if="money < estimatedBudget" class="not-enough">
-          ⚠️ 资金不足，当前 ¥{{ money.toLocaleString() }}，还需 ¥{{ (estimatedBudget - money).toLocaleString() }}
+
+        <div v-if="currentPlan.stageFeedback.viral" class="viral-box">
+          预计话题增粉：+{{ currentPlan.stageFeedback.extraFans.toLocaleString() }}，销量倍率 ×{{ currentPlan.stageFeedback.salesBoost.toFixed(2) }}
+        </div>
+
+        <div v-if="currentPlan.reactionFansGain > 0" class="fans-box">
+          💖 造型吸睛增粉：+{{ currentPlan.reactionFansGain.toLocaleString() }}
+        </div>
+
+        <div class="member-bonus-section">
+          <div class="mb-title">🧑‍🤝‍🧑 成员属性加成</div>
+          <div class="mb-list">
+            <div v-for="member in displayMembers" :key="member.id" class="mb-item">
+              <span class="mb-name">{{ member.name }}</span>
+              <span class="mb-bonuses">
+                <span v-for="(val, stat) in currentPlan.memberBonuses[member.id]" :key="stat" class="mb-tag">
+                  {{ statLabels[stat] }} +{{ val }}
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="money < currentPlan.styling.budget" class="not-enough">
+          ⚠️ 资金不足，当前 ¥{{ money.toLocaleString() }}，还需 ¥{{ (currentPlan.styling.budget - money).toLocaleString() }}
         </div>
         <div v-else class="enough">
-          ✅ 资金充足
+          ✅ 资金充足，所有数值已锁定，确认后一致
         </div>
       </div>
 
@@ -146,20 +171,19 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { GAME_CONFIG } from '../config/gameConfig'
 
 const props = defineProps({
   mode: { type: String, default: 'plan' },
   group: Object,
-  debutCandidates: Array,
   debutMemberIds: Array,
   debutGroupName: String,
   money: Number,
   currentDay: Number,
   lastStylingDay: Number,
-  relationships: Object,
   trainees: Array,
+  generatePlanFn: Function,
 })
 
 const emit = defineEmits(['close', 'confirm', 'skip', 'debut-with-styling'])
@@ -183,98 +207,44 @@ const fanAppealLabels = {
 const selectedConcept = ref(null)
 const selectedTier = ref(null)
 const error = ref('')
+const currentPlan = ref(null)
 
-const memberNames = computed(() => {
-  if (!props.debutMemberIds || !props.trainees) return ''
-  return props.debutMemberIds
-    .map((id) => props.trainees.find((t) => t.id === id)?.name)
-    .filter(Boolean)
-    .join(' · ')
+const displayMembers = computed(() => {
+  const ids = props.mode === 'debut' ? props.debutMemberIds || [] : props.group?.memberIds || []
+  return (props.trainees || []).filter((t) => ids.includes(t.id))
 })
+
+const memberNames = computed(() => displayMembers.value.map((m) => m.name).join(' · '))
 
 const cooldownInfo = computed(() => {
   if (props.mode === 'debut') return { wait: false, days: 0 }
-  const last = props.lastStylingDay || 0
-  const diff = props.currentDay - last
+  const last = props.lastStylingDay || props.group?.styling?.day || 0
+  const diff = (props.currentDay || 0) - last
   const need = GAME_CONFIG.styling.restyleCooldownDays
-  return {
-    wait: diff < need,
-    days: need - diff,
-  }
-})
-
-const estimatedBudget = computed(() => {
-  if (!selectedConcept.value || !selectedTier.value) return 0
-  const tier = budgetTiers[selectedTier.value]
-  const mid = (tier.minBudget + tier.maxBudget) / 2
-  return Math.round(mid * (props.mode === 'debut' ? discount : 1))
-})
-
-const estimatedVisualScore = computed(() => {
-  if (!selectedConcept.value || !selectedTier.value) return 0
-  const sf = GAME_CONFIG.styling.stageFeedback
-  const tier = budgetTiers[selectedTier.value]
-  const concept = concepts[selectedConcept.value]
-  const members = getMembers()
-  if (!members.length) return 0
-  const avgLooks = members.reduce((s, m) => s + m.stats.looks, 0) / members.length
-  const budgetScore = tier.baseMultiplier * 100
-  const looksScore = avgLooks * 1.2
-  let synergyScore = 0
-  for (let i = 0; i < members.length; i++) {
-    for (let j = i + 1; j < members.length; j++) {
-      const key = [members[i].id, members[j].id].sort().join('_')
-      const rel = props.relationships?.[key] ?? 0
-      synergyScore += rel * 0.5
-    }
-  }
-  synergyScore = synergyScore / Math.max(1, members.length)
-  const raw =
-    sf.baseVisualScore +
-    budgetScore * sf.stylingWeight +
-    looksScore * sf.memberLooksWeight +
-    synergyScore * sf.synergyWeight
-  return Math.max(30, Math.min(100, Math.round(raw)))
-})
-
-const estimatedCriticScore = computed(() => {
-  if (!selectedConcept.value || !selectedTier.value) return 0
-  const tier = budgetTiers[selectedTier.value]
-  const concept = concepts[selectedConcept.value]
-  const bonusAvg = Object.values(concept.statBonus).reduce(
-    (s, r) => s + (r[0] + r[1]) / 2,
-    0
-  )
-  const raw = estimatedVisualScore.value + tier.baseMultiplier * 8 + bonusAvg * 0.6
-  return Math.max(40, Math.min(100, Math.round(raw)))
-})
-
-const estimatedViralChance = computed(() => {
-  if (!selectedConcept.value || !selectedTier.value) return 0
-  const sf = GAME_CONFIG.styling.stageFeedback
-  const tier = budgetTiers[selectedTier.value]
-  const concept = concepts[selectedConcept.value]
-  const chance = sf.viralChanceBase * tier.baseMultiplier * concept.stageEnergy
-  return estimatedCriticScore.value >= 70 ? chance : chance * 0.3
+  return { wait: diff < need, days: need - diff }
 })
 
 const canConfirm = computed(() => {
-  if (!selectedConcept.value || !selectedTier.value) return false
-  if (props.money < estimatedBudget.value) return false
+  if (!currentPlan.value) return false
+  if (props.money < currentPlan.value.styling.budget) return false
   if (cooldownInfo.value.wait) return false
   return true
 })
 
-function getMembers() {
-  if (props.mode === 'debut') {
-    return (props.trainees || []).filter((t) =>
-      (props.debutMemberIds || []).includes(t.id)
-    )
-  }
-  return (props.trainees || []).filter((t) =>
-    (props.group?.memberIds || []).includes(t.id)
-  )
-}
+watch(
+  [selectedConcept, selectedTier],
+  ([c, t]) => {
+    if (!c || !t || !props.generatePlanFn) {
+      currentPlan.value = null
+      return
+    }
+    const memberIds =
+      props.mode === 'debut' ? props.debutMemberIds || [] : props.group?.memberIds || []
+    const plan = props.generatePlanFn(c, t, props.mode === 'debut', memberIds)
+    currentPlan.value = plan
+  },
+  { immediate: true }
+)
 
 function selectConcept(key) {
   selectedConcept.value = key
@@ -295,22 +265,18 @@ function scoreClass(score) {
 
 function confirm() {
   error.value = ''
-  if (!selectedConcept.value || !selectedTier.value) {
+  if (!currentPlan.value) {
     error.value = '请选择风格和预算'
     return
   }
-  if (props.money < estimatedBudget.value) {
+  if (props.money < currentPlan.value.styling.budget) {
     error.value = '资金不足'
     return
   }
-  const payload = {
-    conceptKey: selectedConcept.value,
-    tierKey: selectedTier.value,
-  }
   if (props.mode === 'debut') {
-    emit('debut-with-styling', payload)
+    emit('debut-with-styling', currentPlan.value)
   } else {
-    emit('confirm', payload)
+    emit('confirm', currentPlan.value)
   }
 }
 
@@ -332,9 +298,9 @@ function skipStyling() {
 }
 
 .modal {
-  max-width: 720px;
+  max-width: 760px;
   width: 100%;
-  max-height: 92vh;
+  max-height: 94vh;
   overflow-y: auto;
   padding: 1.5rem;
 }
@@ -585,6 +551,79 @@ function skipStyling() {
 .pv-value.good { color: #2980b9; }
 .pv-value.mid { color: var(--warning); }
 .pv-value.low { color: var(--danger); }
+
+.viral-box {
+  background: #fff3e0;
+  color: #e65100;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  text-align: center;
+  margin-bottom: 0.4rem;
+  border: 1px dashed #ffb74d;
+}
+
+[data-theme='dark'] .viral-box {
+  background: #3e2723;
+  color: #ffb74d;
+  border-color: #ff7043;
+}
+
+.fans-box {
+  background: var(--success-soft);
+  color: var(--success);
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  text-align: center;
+  margin-bottom: 0.6rem;
+}
+
+.member-bonus-section {
+  margin: 0.5rem 0;
+}
+
+.mb-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 0.35rem;
+}
+
+.mb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mb-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3rem 0.5rem;
+  background: var(--bg-card);
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+
+.mb-name {
+  font-weight: 500;
+}
+
+.mb-bonuses {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.mb-tag {
+  background: var(--success-soft);
+  color: var(--success);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+}
 
 .not-enough {
   color: var(--danger);

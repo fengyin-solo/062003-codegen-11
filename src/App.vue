@@ -18,6 +18,7 @@
     :can-end-day="canEndDay()"
     :rating-results="getRatingResults()"
     :calc-score="calcTraineeScore"
+    :generate-plan-fn="generatePlan"
     @back="backToMenu"
     @toggle-theme="toggleTheme"
     @set-schedule="setSchedule"
@@ -58,6 +59,7 @@ const {
   handleDebut,
   handleReleaseSingle,
   handlePlanStyling,
+  generatePlan,
   dismissRating,
   backToMenu,
   getRatingResults,
@@ -100,8 +102,8 @@ function onReleaseSingle(groupId) {
   }
 }
 
-function onPlanStyling(groupId, conceptKey, tierKey, isDebut, callback) {
-  const result = handlePlanStyling(groupId, conceptKey, tierKey, isDebut)
+function onPlanStyling(groupId, fullPayload, callback) {
+  const result = handlePlanStyling(groupId, fullPayload)
   if (callback) callback(result)
 }
 </script>

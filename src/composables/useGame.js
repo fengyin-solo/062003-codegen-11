@@ -11,9 +11,7 @@ import {
   calcTraineeScore,
   getRelationship,
   planStyling,
-  calcStylingBudget,
-  calcStylingVisualScore,
-  calcStageFeedback,
+  generateStylingPlan,
 } from '../utils/gameLogic'
 import { saveToSlot } from '../utils/storage'
 
@@ -90,9 +88,9 @@ export function useGame() {
     return result
   }
 
-  function handlePlanStyling(groupId, conceptKey, tierKey, isDebut = false) {
+  function handlePlanStyling(groupId, stylingPayload) {
     if (!state.value) return null
-    const result = planStyling(state.value, groupId, conceptKey, tierKey, isDebut)
+    const result = planStyling(state.value, groupId, stylingPayload)
     if (result.success) {
       state.value = result.state
       autoSave()
@@ -100,18 +98,17 @@ export function useGame() {
     return result
   }
 
-  function previewStylingBudget(conceptKey, tierKey, isDebut = false) {
-    return calcStylingBudget(conceptKey, tierKey, isDebut)
-  }
-
-  function previewVisualScore(group, conceptKey, tierKey, members, relationships) {
-    const styling = { conceptKey, tierKey }
-    return calcStylingVisualScore({ ...group, relationships }, styling, members)
-  }
-
-  function getGroupStageFeedback(group, members) {
+  function generatePlan(conceptKey, tierKey, isDebut, memberIds) {
     if (!state.value) return null
-    return calcStageFeedback(group, members, state.value.fans)
+    const members = state.value.trainees.filter((t) => memberIds.includes(t.id))
+    return generateStylingPlan(
+      conceptKey,
+      tierKey,
+      isDebut,
+      members,
+      state.value.relationships,
+      state.value.fans
+    )
   }
 
   function handleReleaseSingle(groupId) {
@@ -157,9 +154,7 @@ export function useGame() {
     handleDebut,
     handleReleaseSingle,
     handlePlanStyling,
-    previewStylingBudget,
-    previewVisualScore,
-    getGroupStageFeedback,
+    generatePlan,
     dismissRating,
     backToMenu,
     getRel,

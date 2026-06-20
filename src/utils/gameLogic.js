@@ -420,7 +420,7 @@ export function resolvePoachingEvent(state, keepTrainee) {
   }
 }
 
-export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
+export function debutGroup(state, memberIds, groupName, stylingPayload = null) {
   const members = state.trainees.filter((t) => memberIds.includes(t.id))
   if (members.length < CFG.rating.minGroupSize || members.length > CFG.rating.maxGroupSize) {
     return { success: false, message: `出道人数需在 ${CFG.rating.minGroupSize}-${CFG.rating.maxGroupSize} 人之间` }
@@ -434,7 +434,7 @@ export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
   }
 
   const groupId = `g_${Date.now()}`
-  const trainees = state.trainees.map((t) => {
+  let trainees = state.trainees.map((t) => {
     if (memberIds.includes(t.id)) {
       return { ...t, status: 'debuted', groupId }
     }
@@ -448,48 +448,52 @@ export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
 
   let styling = null
   let stageFeedback = null
-  let fanReactions = []
+  const fanReactions = []
+  let totalNewFans = 0
+  let totalStylingCost = 0
 
-  if (stylingOptions && stylingOptions.conceptKey && stylingOptions.tierKey) {
-    const budget = calcStylingBudget(stylingOptions.conceptKey, stylingOptions.tierKey, true)
-    if (state.money < budget) {
-      return { success: false, message: `造型资金不足（需 ¥${budget.toLocaleString()}）` }
-    }
-    styling = {
-      conceptKey: stylingOptions.conceptKey,
-      tierKey: stylingOptions.tierKey,
-      budget,
-      day: state.day,
-      conceptLabel: CFG.styling.concepts[stylingOptions.conceptKey].label,
-      tierLabel: CFG.styling.budgetTiers[stylingOptions.tierKey].label,
-      icon: CFG.styling.concepts[stylingOptions.conceptKey].icon,
-      color: CFG.styling.concepts[stylingOptions.conceptKey].color,
+  if (stylingPayload && stylingPayload.styling && stylingPayload.memberBonuses) {
+    styling = { ...stylingPayload.styling, day: state.day }
+    totalStylingCost = styling.budget
+
+    if (state.money < totalStylingCost) {
+      return { success: false, message: `造型资金不足（需 ¥${totalStylingCost.toLocaleString()}）` }
     }
 
-    const previewGroup = {
-      id: groupId,
-      relationships: state.relationships,
-    }
-    const visualScore = calcStylingVisualScore(previewGroup, styling, members)
-    styling.visualScore = visualScore
+    trainees = applyPrecomputedMemberBonuses(trainees, memberIds, stylingPayload.memberBonuses)
 
-    const previewState = { ...state, trainees, groups: [{ id: groupId, memberIds }] }
-    const styledTrainees = applyStylingStatBonuses(previewState, groupId, styling)
-    for (let i = 0; i < trainees.length; i++) {
-      const styled = styledTrainees.find((t) => t.id === trainees[i].id)
-      if (styled) trainees[i] = { ...trainees[i], stats: { ...styled.stats } }
-    }
+    stageFeedback = { ...stylingPayload.stageFeedback }
+    totalNewFans = stageFeedback.initialFans + (stylingPayload.reactionFansGain || 0)
 
-    const concept = CFG.styling.concepts[stylingOptions.conceptKey]
-    const finalGroup = {
-      ...previewGroup,
-      styling,
-      memberIds,
-      debutedDay: state.day,
+    const concept = CFG.styling.concepts[styling.conceptKey]
+    if (stageFeedback.viral) {
+      fanReactions.push({
+        day: state.day,
+        type: 'viral',
+        text: `🔥 「${groupName || ''}」的${concept.label}舞台造型引爆社交平台！话题阅读量破亿！`,
+      })
     }
-    stageFeedback = calcStageFeedback(finalGroup, members, state.fans)
-    stageFeedback.initialFans = stageFeedback.extraFans
-    fanReactions = generateStylingFanReaction(finalGroup, members, stageFeedback)
+    if (stageFeedback.criticScore >= 85) {
+      fanReactions.push({
+        day: state.day,
+        type: 'critic',
+        text: `⭐ 时尚评论家高度评价：完美诠释${concept.keywords.join('·')}概念！`,
+      })
+    } else if (stageFeedback.criticScore >= 70) {
+      fanReactions.push({
+        day: state.day,
+        type: 'positive',
+        text: `✨ 粉丝纷纷称赞造型：太适合她们了！`,
+      })
+    }
+    if (stylingPayload.reactionFansGain > 0) {
+      fanReactions.push({
+        day: state.day,
+        type: 'fans_gain',
+        fansGain: stylingPayload.reactionFansGain,
+        text: `💖 造型吸睛度爆表，狂揽 ${stylingPayload.reactionFansGain.toLocaleString()} 新粉！`,
+      })
+    }
   }
 
   const debutGroupObj = {
@@ -505,14 +509,12 @@ export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
   }
 
   const groups = [...state.groups, debutGroupObj]
+  const logs = [...state.logs]
 
-  const logs = [
-    ...state.logs,
-    {
-      day: state.day,
-      text: `🎉 组合「${debutGroupObj.name}」正式出道！成员：${members.map((m) => m.name).join('、')}`,
-    },
-  ]
+  logs.push({
+    day: state.day,
+    text: `🎉 组合「${debutGroupObj.name}」正式出道！成员：${members.map((m) => m.name).join('、')}`,
+  })
 
   if (styling) {
     logs.push({
@@ -531,12 +533,9 @@ export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
     }
   }
 
-  const totalStylingCost = styling ? styling.budget : 0
-  const totalNewFans = stageFeedback ? stageFeedback.initialFans + (fanReactions.find((r) => r.type === 'fans_gain')?.fansGain || 0) : 0
-
   const traineesWithFans = trainees.map((t) => {
     if (!memberIds.includes(t.id)) return t
-    return { ...t, fans: t.fans + Math.round(totalNewFans / members.length) }
+    return { ...t, fans: t.fans + Math.round(totalNewFans / Math.max(1, members.length)) }
   })
 
   return {
@@ -559,6 +558,7 @@ export function debutGroup(state, memberIds, groupName, stylingOptions = null) {
     styling,
     stageFeedback,
     groupId,
+    visualScore: styling?.visualScore,
   }
 }
 
@@ -688,6 +688,102 @@ export function calcStylingBudget(conceptKey, tierKey, isDebut = false) {
   return Math.round(base * discount)
 }
 
+export function generateStylingPlan(conceptKey, tierKey, isDebut, members, relationships, fans) {
+  const concept = CFG.styling.concepts[conceptKey]
+  const tier = CFG.styling.budgetTiers[tierKey]
+  if (!concept || !tier) return null
+
+  const discount = isDebut ? CFG.styling.debutStylingDiscount : 1
+  const budget = Math.round(((tier.minBudget + tier.maxBudget) / 2) * discount)
+
+  const visual = calcStylingVisualScore(
+    { relationships },
+    { conceptKey, tierKey },
+    members
+  )
+
+  const sf = CFG.styling.stageFeedback
+  const bonusAvg = Object.values(concept.statBonus).reduce(
+    (s, r) => s + (r[0] + r[1]) / 2,
+    0
+  )
+  const criticScore = Math.max(
+    40,
+    Math.min(100, Math.round(visual + tier.baseMultiplier * 8 + bonusAvg * 0.6))
+  )
+
+  const viralChance = sf.viralChanceBase * tier.baseMultiplier * concept.stageEnergy
+  const viral = criticScore >= 70 && viralChance >= 0.06
+
+  let extraFans = 0
+  let salesBoost = 1
+  if (viral) {
+    extraFans = Math.round(
+      ((sf.viralFansGain[0] + sf.viralFansGain[1]) / 2) * tier.fansMultiplier
+    )
+    salesBoost = (sf.viralSalesBoost[0] + sf.viralSalesBoost[1]) / 2
+  }
+
+  const stageFeedback = {
+    score: visual,
+    viral,
+    extraFans,
+    salesBoost,
+    criticScore,
+    concept: concept.label,
+    keywords: concept.keywords,
+    initialFans: extraFans,
+  }
+
+  const memberBonuses = {}
+  for (const t of members) {
+    const bonuses = {}
+    for (const [stat, range] of Object.entries(concept.statBonus)) {
+      const gain = Math.round(((range[0] + range[1]) / 2) * tier.baseMultiplier)
+      bonuses[stat] = gain
+    }
+    memberBonuses[t.id] = bonuses
+  }
+
+  let reactionFansGain = 0
+  if (tier.baseMultiplier >= 1.2) {
+    reactionFansGain = members.reduce(
+      (s, m) => s + Math.round((visual - 50) * 5 * tier.fansMultiplier),
+      0
+    )
+    reactionFansGain = Math.max(0, reactionFansGain)
+  }
+
+  return {
+    styling: {
+      conceptKey,
+      tierKey,
+      budget,
+      conceptLabel: concept.label,
+      tierLabel: tier.label,
+      icon: concept.icon,
+      color: concept.color,
+      visualScore: visual,
+    },
+    stageFeedback,
+    memberBonuses,
+    reactionFansGain,
+    viralChance: Math.round(viralChance * 100),
+  }
+}
+
+function applyPrecomputedMemberBonuses(trainees, memberIds, memberBonuses) {
+  return trainees.map((t) => {
+    if (!memberIds.includes(t.id)) return t
+    const bonuses = memberBonuses[t.id] || {}
+    const newStats = { ...t.stats }
+    for (const [stat, gain] of Object.entries(bonuses)) {
+      newStats[stat] = clamp(newStats[stat] + gain, 0, CFG.thresholds.statCap)
+    }
+    return { ...t, stats: newStats }
+  })
+}
+
 export function calcStylingVisualScore(group, styling, members) {
   const sf = CFG.styling.stageFeedback
   const tier = CFG.styling.budgetTiers[styling.tierKey]
@@ -736,43 +832,33 @@ export function applyStylingStatBonuses(state, groupId, styling) {
   return trainees
 }
 
-export function planStyling(state, groupId, conceptKey, tierKey, isDebut = false) {
+export function planStyling(state, groupId, stylingPayload = null) {
   const group = state.groups.find((g) => g.id === groupId)
   if (!group) return { success: false, message: '组合不存在' }
 
+  if (!stylingPayload || !stylingPayload.styling || !stylingPayload.memberBonuses) {
+    return { success: false, message: '造型参数无效' }
+  }
+
   const lastDay = state.lastStylingDay?.[groupId] || 0
-  if (!isDebut && state.day - lastDay < CFG.styling.restyleCooldownDays) {
+  if (state.day - lastDay < CFG.styling.restyleCooldownDays && group.styling) {
     return {
       success: false,
       message: `距上次造型还需 ${CFG.styling.restyleCooldownDays - (state.day - lastDay)} 天`,
     }
   }
 
-  const budget = calcStylingBudget(conceptKey, tierKey, isDebut)
+  const styling = { ...stylingPayload.styling, day: state.day }
+  const budget = styling.budget
   if (state.money < budget) {
     return { success: false, message: `资金不足（需 ¥${budget.toLocaleString()}）` }
   }
 
   const members = state.trainees.filter((t) => group.memberIds.includes(t.id))
-  const styling = {
-    conceptKey,
-    tierKey,
-    budget,
-    day: state.day,
-    conceptLabel: CFG.styling.concepts[conceptKey].label,
-    tierLabel: CFG.styling.budgetTiers[tierKey].label,
-    icon: CFG.styling.concepts[conceptKey].icon,
-    color: CFG.styling.concepts[conceptKey].color,
-  }
+  let trainees = state.trainees.map((t) => ({ ...t, stats: { ...t.stats } }))
+  trainees = applyPrecomputedMemberBonuses(trainees, group.memberIds, stylingPayload.memberBonuses)
 
-  const trainees = applyStylingStatBonuses(state, groupId, styling)
-  const visualScore = calcStylingVisualScore(
-    { ...group, relationships: state.relationships },
-    styling,
-    members
-  )
-  styling.visualScore = visualScore
-
+  const visualScore = styling.visualScore
   const groups = state.groups.map((g) => {
     if (g.id !== groupId) return g
     return {
@@ -782,15 +868,26 @@ export function planStyling(state, groupId, conceptKey, tierKey, isDebut = false
     }
   })
 
-  const concept = CFG.styling.concepts[conceptKey]
-  const tier = CFG.styling.budgetTiers[tierKey]
   const logs = [
     ...state.logs,
     {
       day: state.day,
-      text: `👗 「${group.name}」完成${concept.icon}${concept.label}造型企划（${tier.icon}${tier.label}），花费 ¥${budget.toLocaleString()}，视觉评分 ${visualScore}！`,
+      text: `👗 「${group.name}」完成${styling.icon}${styling.conceptLabel}造型企划（${styling.tierLabel}），花费 ¥${budget.toLocaleString()}，视觉评分 ${visualScore}！`,
     },
   ]
+
+  if (stylingPayload.reactionFansGain > 0) {
+    logs.push({
+      day: state.day,
+      text: `💖 造型引发讨论，组合获得 ${stylingPayload.reactionFansGain.toLocaleString()} 新粉关注！`,
+    })
+  }
+
+  const traineesWithFans = trainees.map((t) => {
+    if (!group.memberIds.includes(t.id)) return t
+    const perMember = Math.round(stylingPayload.reactionFansGain / Math.max(1, members.length))
+    return { ...t, fans: t.fans + perMember }
+  })
 
   return {
     success: true,
@@ -798,7 +895,8 @@ export function planStyling(state, groupId, conceptKey, tierKey, isDebut = false
       ...state,
       money: state.money - budget,
       totalExpenses: state.totalExpenses + budget,
-      trainees,
+      fans: state.fans + stylingPayload.reactionFansGain,
+      trainees: traineesWithFans,
       groups,
       logs,
       lastStylingDay: { ...(state.lastStylingDay || {}), [groupId]: state.day },

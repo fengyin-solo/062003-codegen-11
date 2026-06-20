@@ -73,8 +73,8 @@
       :money="state.money"
       :current-day="state.day"
       :last-styling-day="targetGroup ? (state.lastStylingDay?.[targetGroup.id] || targetGroup.styling?.day || 0) : 0"
-      :relationships="state.relationships"
       :trainees="state.trainees"
+      :generate-plan-fn="generatePlanFn"
       @close="closeStyling"
       @skip="onSkipStylingDebut"
       @confirm="onRestyleConfirm"
@@ -122,6 +122,7 @@ const props = defineProps({
   canEndDay: Boolean,
   ratingResults: Array,
   calcScore: Function,
+  generatePlanFn: Function,
 })
 
 const emit = defineEmits([
@@ -154,8 +155,8 @@ function onDebutSelected(memberIds, groupName) {
   showStyling.value = true
 }
 
-function onDebutWithStyling(stylingOptions) {
-  emit('debut', pendingDebutIds.value, pendingDebutName.value, stylingOptions, (result) => {
+function onDebutWithStyling(fullPayload) {
+  emit('debut', pendingDebutIds.value, pendingDebutName.value, fullPayload, (result) => {
     if (result?.success) {
       showStyling.value = false
       pendingDebutIds.value = []
@@ -199,8 +200,8 @@ function closeStyling() {
   pendingDebutName.value = ''
 }
 
-function onRestyleConfirm(stylingOptions) {
-  emit('plan-styling', targetGroup.value.id, stylingOptions.conceptKey, stylingOptions.tierKey, false, (result) => {
+function onRestyleConfirm(fullPayload) {
+  emit('plan-styling', targetGroup.value.id, fullPayload, (result) => {
     if (result?.success) {
       showStyling.value = false
       targetGroup.value = null
